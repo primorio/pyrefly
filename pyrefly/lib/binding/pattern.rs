@@ -375,6 +375,16 @@ impl<'a> BindingsBuilder<'a> {
             }
             Pattern::MatchClass(mut x) => {
                 self.ensure_expr(&mut x.cls, narrowing_usage);
+                let has_duplicate_keyword_attr =
+                    x.arguments
+                        .keywords
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, keyword)| {
+                            x.arguments.keywords[..idx]
+                                .iter()
+                                .any(|prev| prev.attr.id == keyword.attr.id)
+                        });
                 let narrow_op = AtomicNarrowOp::IsInstance((*x.cls).clone(), NarrowSource::Pattern);
                 // Redefining subject_idx to apply the class level narrowing,
                 // which is used for additional narrowing for attributes below.
@@ -502,6 +512,9 @@ impl<'a> BindingsBuilder<'a> {
                         narrow_ops.and_all(self.bind_pattern(subject_for_attr, pattern, attr_key))
                     },
                 );
+                if has_duplicate_keyword_attr {
+                    return NarrowOps::new();
+                }
                 // When all sub-patterns are represented, strip Placeholders that
                 // `and_all` added for unmerged names. These Placeholders would
                 // incorrectly block negative narrowing (preventing the class from
