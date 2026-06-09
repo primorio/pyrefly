@@ -390,10 +390,11 @@ impl<'a> BindingsBuilder<'a> {
                     && x.arguments.patterns.len() == 1
                     && x.arguments.keywords.is_empty();
 
-                // Check whether all sub-patterns are irrefutable (e.g. wildcards like `_`).
-                // If so, the class pattern matches all instances, so we don't need a
-                // Placeholder that would block negative narrowing.
-                let all_args_irrefutable = x
+                // Check whether all sub-patterns are fully represented by the class
+                // narrowing we return. Refutable nested patterns (for example mapping
+                // keys) must keep the Placeholder added by `and_all`, otherwise the
+                // fallthrough case would incorrectly narrow away the class itself.
+                let all_args_represented = x
                     .arguments
                     .patterns
                     .iter()
@@ -487,11 +488,12 @@ impl<'a> BindingsBuilder<'a> {
                         narrow_ops.and_all(self.bind_pattern(subject_for_attr, pattern, attr_key))
                     },
                 );
-                // When all sub-patterns are irrefutable, strip Placeholders that `and_all`
-                // added for unmerged names. These Placeholders would incorrectly block
-                // negative narrowing (preventing the class from being narrowed away in
-                // subsequent match cases).
-                if all_args_irrefutable
+                // When all sub-patterns are represented, strip Placeholders that
+                // `and_all` added for unmerged names. These Placeholders would
+                // incorrectly block negative narrowing (preventing the class from
+                // being narrowed away in subsequent match cases). Refutable nested
+                // patterns keep their Placeholders to preserve fallthrough reachability.
+                if all_args_represented
                     && let Some(subject) = match_subject.as_single()
                     && let Some((op, _)) = narrow_ops.0.get_mut(subject.name())
                 {

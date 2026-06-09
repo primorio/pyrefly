@@ -449,6 +449,20 @@ def f0(x: C):
 );
 
 testcase!(
+    test_class_match_with_nested_mapping_pattern_not_exhaustive,
+    r#"
+class C:
+    m: dict[str, int]
+    __match_args__ = ("m",)
+
+def f0(x: C) -> int:  # E: missing an explicit `return`
+    match x:
+        case C({"k": v}):
+            return v
+"#,
+);
+
+testcase!(
     test_non_exhaustive_enum_match_warning,
     r#"
 from enum import Enum
