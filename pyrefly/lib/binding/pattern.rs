@@ -51,6 +51,7 @@ enum MatchSubject {
     /// A single match subject (e.g., `match x:`).
     Single(NarrowingSubject),
     /// A local-only subject for matching non-name expressions (e.g., `match await f():`).
+    /// It is narrowable inside the match, but diagnostics still point at the source expression.
     Synthetic {
         subject: NarrowingSubject,
         display_subject_range: TextRange,
@@ -513,6 +514,8 @@ impl<'a> BindingsBuilder<'a> {
                     },
                 );
                 if has_duplicate_keyword_attr {
+                    // The parser already reports the syntax error. Do not use a malformed
+                    // class pattern to produce secondary reachability or exhaustiveness warnings.
                     return NarrowOps::new();
                 }
                 // When all sub-patterns are represented, strip Placeholders that
