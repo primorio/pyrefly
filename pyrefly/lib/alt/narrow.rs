@@ -891,6 +891,46 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
                     }
                 }))
             }
+            AtomicNarrowOp::IsInstance(v, source) => Some(self.distribute_over_union(base, |t| {
+                let base_info = TypeInfo::of_ty(t.clone());
+                let facet_ty = self.get_facet_chain_type(
+                    &base_info,
+                    &FacetChain::new(Vec1::new(facet.clone())),
+                    range,
+                );
+                let narrowed_facet = self.atomic_narrow(
+                    &facet_ty,
+                    &AtomicNarrowOp::IsInstance(v.clone(), *source),
+                    range,
+                    errors,
+                );
+                if narrowed_facet.is_never() {
+                    self.heap.mk_never()
+                } else {
+                    t.clone()
+                }
+            })),
+            AtomicNarrowOp::IsNotInstance(v, source) => {
+                Some(self.distribute_over_union(base, |t| {
+                    let base_info = TypeInfo::of_ty(t.clone());
+                    let facet_ty = self.get_facet_chain_type(
+                        &base_info,
+                        &FacetChain::new(Vec1::new(facet.clone())),
+                        range,
+                    );
+                    let narrowed_facet = self.atomic_narrow(
+                        &facet_ty,
+                        &AtomicNarrowOp::IsNotInstance(v.clone(), *source),
+                        range,
+                        errors,
+                    );
+                    if narrowed_facet.is_never() {
+                        self.heap.mk_never()
+                    } else {
+                        t.clone()
+                    }
+                }))
+            }
             _ => None,
         }
     }
@@ -1518,6 +1558,22 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
         errors: &ErrorCollector,
     ) -> Type {
         match first_facet {
+            FacetKind::ClassPositional(idx) => {
+                let match_args = self
+                    .attr_infer(base, &dunder::MATCH_ARGS, range, errors, None)
+                    .into_ty();
+                let Type::Tuple(Tuple::Concrete(ts)) = match_args else {
+                    return self.heap.mk_any_implicit();
+                };
+                let Some(Type::Literal(lit)) = ts.get(*idx) else {
+                    return self.heap.mk_any_implicit();
+                };
+                let Lit::Str(attr_name) = &lit.value else {
+                    return self.heap.mk_any_implicit();
+                };
+                let attr_facet = FacetKind::Attribute(Name::new(attr_name));
+                self.narrowable_for_facet_chain(base, &attr_facet, remaining_facets, range, errors)
+            }
             FacetKind::Attribute(first_attr_name) => {
                 // Use a synthesized fake range for the attribute lookup itself to avoid
                 // overwriting typing traces (e.g. property getters, overload callees) keyed
@@ -2153,6 +2209,7 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
     pub fn resolve_facet_kind(&self, unresolved: UnresolvedFacetKind) -> Option<FacetKind> {
         match unresolved {
             UnresolvedFacetKind::Attribute(name) => Some(FacetKind::Attribute(name)),
+            UnresolvedFacetKind::ClassPositional(idx) => Some(FacetKind::ClassPositional(idx)),
             UnresolvedFacetKind::Index(idx) => Some(FacetKind::Index(idx)),
             UnresolvedFacetKind::Key(key) => Some(FacetKind::Key(key)),
             UnresolvedFacetKind::VariableSubscript(expr_name) => {

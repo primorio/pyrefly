@@ -404,26 +404,11 @@ impl<'a> BindingsBuilder<'a> {
                         .all(|kw| kw.pattern.is_irrefutable() || kw.pattern.is_wildcard());
 
                 let mut narrow_ops = if let Some(subject) = match_subject.as_single() {
-                    let mut narrow_for_subject = NarrowOps::from_single_narrow_op_for_subject(
+                    let narrow_for_subject = NarrowOps::from_single_narrow_op_for_subject(
                         subject.clone(),
                         narrow_op,
                         x.cls.range(),
                     );
-                    // We're not sure whether the pattern matches all possible instances of a class, and
-                    // the placeholder prevents negative narrowing from removing the class in later branches.
-                    // However, if there are no arguments, it's just an isinstance check, so we don't need
-                    // the placeholder. Similarly, single-slot builtins with one positional arg are exhaustive.
-                    if (!x.arguments.patterns.is_empty() || !x.arguments.keywords.is_empty())
-                        && !is_exhaustive_single_slot
-                        && !all_args_irrefutable
-                    {
-                        let placeholder = NarrowOps::from_single_narrow_op_for_subject(
-                            subject.clone(),
-                            AtomicNarrowOp::Placeholder,
-                            x.cls.range(),
-                        );
-                        narrow_for_subject.and_all(placeholder);
-                    }
                     narrow_for_subject
                 } else {
                     NarrowOps::new()
@@ -451,6 +436,15 @@ impl<'a> BindingsBuilder<'a> {
                     .into_iter()
                     .enumerate()
                     .for_each(|(idx, pattern)| {
+                        let subject_for_attr = if let Some(subject) = match_subject.as_single() {
+                            MatchSubject::Single(
+                                subject
+                                    .clone()
+                                    .with_facet(UnresolvedFacetKind::ClassPositional(idx)),
+                            )
+                        } else {
+                            MatchSubject::None
+                        };
                         let attr_key = self.insert_binding(
                             Key::Anon(pattern.range()),
                             Binding::PatternMatchClassPositional(
@@ -460,9 +454,8 @@ impl<'a> BindingsBuilder<'a> {
                                 pattern.range(),
                             ),
                         );
-                        // TODO: narrow attributes in positional patterns
                         narrow_ops.and_all(self.bind_pattern(
-                            MatchSubject::None,
+                            subject_for_attr,
                             pattern.clone(),
                             attr_key,
                         ))
