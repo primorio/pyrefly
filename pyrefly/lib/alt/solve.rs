@@ -3181,6 +3181,8 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
             let mut narrowed_subject_ty = narrowed.ty().clone();
             self.expand_mut(&mut narrowed_subject_ty);
             if narrowed_subject_ty.is_never() {
+                // Check the whole subject before any facet. Direct patterns can exhaust the
+                // subject even when the narrowing op also contains a facet from a nested pattern.
                 return self.heap.mk_never();
             }
             let mut remaining_ty = match &facet_chain {

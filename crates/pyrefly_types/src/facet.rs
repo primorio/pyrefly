@@ -27,6 +27,9 @@ use vec1::Vec1;
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, Hash)]
 pub enum FacetKind {
     Attribute(Name),
+    // Positional class patterns are attribute patterns whose names come from
+    // `__match_args__`. Keep the position here until solver context can resolve
+    // the class metadata to the real attribute name.
     ClassPositional(usize),
     Index(i64),
     Key(String),
@@ -82,6 +85,8 @@ impl Display for FacetChain {
 #[derive(Debug, Clone, PartialEq)]
 pub enum UnresolvedFacetKind {
     Attribute(Name),
+    // The unresolved form mirrors `FacetKind::ClassPositional`: binding knows
+    // only the pattern position, while solving can read `__match_args__`.
     ClassPositional(usize),
     Index(i64),
     Key(String),

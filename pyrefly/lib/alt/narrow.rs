@@ -892,6 +892,9 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
                 }))
             }
             AtomicNarrowOp::IsInstance(v, source) => Some(self.distribute_over_union(base, |t| {
+                // For a facet class pattern, keep a base union member only if the projected
+                // facet can satisfy the same isinstance-style pattern. This lets patterns like
+                // `Err(NotFound())` narrow the outer `Err[...] | Ok[...]` subject via its payload.
                 let base_info = TypeInfo::of_ty(t.clone());
                 let facet_ty = self.get_facet_chain_type(
                     &base_info,
@@ -912,6 +915,7 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
             })),
             AtomicNarrowOp::IsNotInstance(v, source) => {
                 Some(self.distribute_over_union(base, |t| {
+                    // Same projection as `IsInstance`, but for the negated fallthrough narrow.
                     let base_info = TypeInfo::of_ty(t.clone());
                     let facet_ty = self.get_facet_chain_type(
                         &base_info,
@@ -1559,6 +1563,9 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
     ) -> Type {
         match first_facet {
             FacetKind::ClassPositional(idx) => {
+                // Resolve `case C(p)` through `C.__match_args__`. If the tuple is not a concrete
+                // tuple of string literals, fall back to Any rather than making up an attribute
+                // narrow that could produce unsound exhaustiveness or reachability results.
                 let match_args = self
                     .attr_infer(base, &dunder::MATCH_ARGS, range, errors, None)
                     .into_ty();

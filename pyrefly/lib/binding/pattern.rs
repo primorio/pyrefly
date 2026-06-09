@@ -51,7 +51,8 @@ enum MatchSubject {
     /// A single match subject (e.g., `match x:`).
     Single(NarrowingSubject),
     /// A local-only subject for matching non-name expressions (e.g., `match await f():`).
-    /// It is narrowable inside the match, but diagnostics still point at the source expression.
+    /// Python evaluates the subject once before matching, so we need a stable internal
+    /// subject for branch narrowing while diagnostics still point at the source expression.
     Synthetic {
         subject: NarrowingSubject,
         display_subject_range: TextRange,
@@ -462,6 +463,9 @@ impl<'a> BindingsBuilder<'a> {
                     .into_iter()
                     .enumerate()
                     .for_each(|(idx, pattern)| {
+                        // `case C(p)` matches the attribute named by `C.__match_args__[0]`.
+                        // The binder only knows the positional index here; the solver resolves
+                        // it to the real attribute once the class object type is available.
                         let subject_for_attr = if let Some(subject) = match_subject.as_single() {
                             MatchSubject::Single(
                                 subject
@@ -514,8 +518,9 @@ impl<'a> BindingsBuilder<'a> {
                     },
                 );
                 if has_duplicate_keyword_attr {
-                    // The parser already reports the syntax error. Do not use a malformed
-                    // class pattern to produce secondary reachability or exhaustiveness warnings.
+                    // The parser already reports the duplicate attribute syntax error. Treat the
+                    // malformed pattern as non-narrowing so we do not stack secondary reachability
+                    // or exhaustiveness warnings on top of the primary diagnostic.
                     return NarrowOps::new();
                 }
                 // When all sub-patterns are represented, strip Placeholders that
