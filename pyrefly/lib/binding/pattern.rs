@@ -20,6 +20,7 @@ use ruff_python_ast::PatternKeyword;
 use ruff_python_ast::StmtMatch;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
+use ruff_text_size::TextRange;
 
 use crate::binding::binding::Binding;
 use crate::binding::binding::BindingExpect;
@@ -50,7 +51,10 @@ enum MatchSubject {
     /// A single match subject (e.g., `match x:`).
     Single(NarrowingSubject),
     /// A local-only subject for matching non-name expressions (e.g., `match await f():`).
-    Synthetic(NarrowingSubject),
+    Synthetic {
+        subject: NarrowingSubject,
+        display_subject_range: TextRange,
+    },
     /// Per-element subjects from a tuple match (e.g., `match x, y:`).
     Tuple(Vec<Option<NarrowingSubject>>),
 }
@@ -59,13 +63,23 @@ impl MatchSubject {
     /// Extract a single narrowing subject, if this is `Single`.
     fn as_single(&self) -> Option<&NarrowingSubject> {
         match self {
-            MatchSubject::Single(s) | MatchSubject::Synthetic(s) => Some(s),
+            MatchSubject::Single(s) | MatchSubject::Synthetic { subject: s, .. } => Some(s),
             _ => Option::None,
         }
     }
 
     fn is_synthetic(&self) -> bool {
-        matches!(self, MatchSubject::Synthetic(_))
+        matches!(self, MatchSubject::Synthetic { .. })
+    }
+
+    fn display_subject_range(&self, fallback: TextRange) -> TextRange {
+        match self {
+            MatchSubject::Synthetic {
+                display_subject_range,
+                ..
+            } => *display_subject_range,
+            _ => fallback,
+        }
     }
 }
 
@@ -556,9 +570,10 @@ impl<'a> BindingsBuilder<'a> {
         } else {
             match expr_to_subjects(&x.subject).first() {
                 Some(s) => MatchSubject::Single(s.clone()),
-                None => MatchSubject::Synthetic(NarrowingSubject::Name(Name::new_static(
-                    "$match_subject",
-                ))),
+                None => MatchSubject::Synthetic {
+                    subject: NarrowingSubject::Name(Name::new_static("$match_subject")),
+                    display_subject_range: x.subject.range(),
+                },
             }
         };
         let mut exhaustive = false;
@@ -681,8 +696,7 @@ impl<'a> BindingsBuilder<'a> {
                 self.build_narrow_entries(&negated_prev_ops)
             };
             // Create BindingExpect only if we have a narrowing subject (for exhaustiveness warnings)
-            if !match_subject.is_synthetic()
-                && let Some(narrowing_subject) = match_subject.as_single()
+            if let Some(narrowing_subject) = match_subject.as_single()
                 && let Some((op, range)) = negated_prev_ops.0.get(narrowing_subject.name())
             {
                 self.insert_binding(
@@ -691,7 +705,14 @@ impl<'a> BindingsBuilder<'a> {
                         subject_idx,
                         narrowing_subject: narrowing_subject.clone(),
                         narrow_ops_for_fall_through: (Box::new(op.clone()), *range),
-                        subject_range: x.subject.range(),
+                        subject_range: match_subject.display_subject_range(x.subject.range()),
+                        display_subject_range: match match_subject {
+                            MatchSubject::Synthetic {
+                                display_subject_range,
+                                ..
+                            } => Some(display_subject_range),
+                            _ => None,
+                        },
                     },
                 );
             }
