@@ -3208,11 +3208,18 @@ impl<'a, Ans: LookupAnswer> AnswersSolver<'a, Ans> {
             let facet_chain = Self::extract_facet_from_op(op)
                 .and_then(|facets| self.resolve_facet_chain(facets.chain.clone()));
             let narrowed = self.narrow(&subject_info, op.as_ref(), *narrow_range, &ignore_errors);
+            let mut narrowed_subject_ty = narrowed.ty().clone();
+            self.expand_mut(&mut narrowed_subject_ty);
+            if narrowed_subject_ty.is_never() {
+                // Check the whole subject before any facet. Direct patterns can exhaust the
+                // subject even when the narrowing op also contains a facet from a nested pattern.
+                return self.heap.mk_never();
+            }
             let mut remaining_ty = match &facet_chain {
                 Some(resolved_chain) => {
                     self.get_facet_chain_type(&narrowed, resolved_chain, *narrow_range)
                 }
-                None => narrowed.ty().clone(),
+                None => narrowed_subject_ty,
             };
             self.expand_mut(&mut remaining_ty);
             if remaining_ty.is_never() {

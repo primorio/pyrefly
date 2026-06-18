@@ -27,6 +27,10 @@ use vec1::Vec1;
 #[derive(Debug, Clone, PartialEq, Eq, TypeEq, Hash)]
 pub enum FacetKind {
     Attribute(Name),
+    // Positional class patterns are attribute patterns whose names come from
+    // `__match_args__`. Keep the position here until solver context can resolve
+    // the class metadata to the real attribute name.
+    ClassPositional(usize),
     Index(i64),
     Key(String),
 }
@@ -35,6 +39,7 @@ impl Display for FacetKind {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Attribute(name) => write!(f, ".{name}"),
+            Self::ClassPositional(idx) => write!(f, ".__match_args__[{idx}]"),
             Self::Index(idx) => write!(f, "[{idx}]"),
             Self::Key(key) => write!(f, "[\"{key}\"]"),
         }
@@ -44,7 +49,7 @@ impl Display for FacetKind {
 impl FacetKind {
     pub fn invalidate_on_unknown_assignment(&self) -> bool {
         match self {
-            Self::Attribute(_) => false,
+            Self::Attribute(_) | Self::ClassPositional(_) => false,
             Self::Index(_) | Self::Key(_) => true,
         }
     }
@@ -80,6 +85,9 @@ impl Display for FacetChain {
 #[derive(Debug, Clone, PartialEq)]
 pub enum UnresolvedFacetKind {
     Attribute(Name),
+    // The unresolved form mirrors `FacetKind::ClassPositional`: binding knows
+    // only the pattern position, while solving can read `__match_args__`.
+    ClassPositional(usize),
     Index(i64),
     Key(String),
     VariableSubscript(ExprName),
@@ -89,6 +97,7 @@ impl Display for UnresolvedFacetKind {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Self::Attribute(name) => write!(f, ".{name}"),
+            Self::ClassPositional(idx) => write!(f, ".__match_args__[{idx}]"),
             Self::Index(idx) => write!(f, "[{idx}]"),
             Self::Key(key) => write!(f, "[\"{key}\"]"),
             Self::VariableSubscript(name) => write!(f, "[{}]", name.id),

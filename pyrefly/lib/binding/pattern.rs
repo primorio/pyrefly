@@ -354,6 +354,16 @@ impl<'a> BindingsBuilder<'a> {
             }
             Pattern::MatchClass(mut x) => {
                 self.ensure_expr(&mut x.cls, narrowing_usage);
+                let has_duplicate_keyword_attr =
+                    x.arguments
+                        .keywords
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, keyword)| {
+                            x.arguments.keywords[..idx]
+                                .iter()
+                                .any(|prev| prev.attr.id == keyword.attr.id)
+                        });
                 let narrow_op = AtomicNarrowOp::IsInstance((*x.cls).clone(), NarrowSource::Pattern);
                 // Redefining subject_idx to apply the class level narrowing,
                 // which is used for additional narrowing for attributes below.
@@ -383,10 +393,11 @@ impl<'a> BindingsBuilder<'a> {
                     && x.arguments.patterns.len() == 1
                     && x.arguments.keywords.is_empty();
 
-                // Check whether all sub-patterns are irrefutable (e.g. wildcards like `_`).
-                // If so, the class pattern matches all instances, so we don't need a
-                // Placeholder that would block negative narrowing.
-                let all_args_irrefutable = x
+                // Check whether all sub-patterns are fully represented by the class
+                // narrowing we return. Refutable nested patterns (for example mapping
+                // keys) must keep the Placeholder added by `and_all`, otherwise the
+                // fallthrough case would incorrectly narrow away the class itself.
+                let all_args_represented = x
                     .arguments
                     .patterns
                     .iter()
@@ -397,27 +408,11 @@ impl<'a> BindingsBuilder<'a> {
                         .all(|kw| kw.pattern.is_irrefutable() || kw.pattern.is_wildcard());
 
                 let mut narrow_ops = if let Some(subject) = match_subject.as_single() {
-                    let mut narrow_for_subject = NarrowOps::from_single_narrow_op_for_subject(
+                    NarrowOps::from_single_narrow_op_for_subject(
                         subject.clone(),
                         narrow_op,
                         x.cls.range(),
-                    );
-                    // We're not sure whether the pattern matches all possible instances of a class, and
-                    // the placeholder prevents negative narrowing from removing the class in later branches.
-                    // However, if there are no arguments, it's just an isinstance check, so we don't need
-                    // the placeholder. Similarly, single-slot builtins with one positional arg are exhaustive.
-                    if (!x.arguments.patterns.is_empty() || !x.arguments.keywords.is_empty())
-                        && !is_exhaustive_single_slot
-                        && !all_args_irrefutable
-                    {
-                        let placeholder = NarrowOps::from_single_narrow_op_for_subject(
-                            subject.clone(),
-                            AtomicNarrowOp::Placeholder,
-                            x.cls.range(),
-                        );
-                        narrow_for_subject.and_all(placeholder);
-                    }
-                    narrow_for_subject
+                    )
                 } else {
                     NarrowOps::new()
                 };
@@ -444,6 +439,18 @@ impl<'a> BindingsBuilder<'a> {
                     .into_iter()
                     .enumerate()
                     .for_each(|(idx, pattern)| {
+                        // `case C(p)` matches the attribute named by `C.__match_args__[0]`.
+                        // The binder only knows the positional index here; the solver resolves
+                        // it to the real attribute once the class object type is available.
+                        let subject_for_attr = if let Some(subject) = match_subject.as_single() {
+                            MatchSubject::Single(
+                                subject
+                                    .clone()
+                                    .with_facet(UnresolvedFacetKind::ClassPositional(idx)),
+                            )
+                        } else {
+                            MatchSubject::None
+                        };
                         let attr_key = self.insert_binding(
                             Key::Anon(pattern.range()),
                             Binding::PatternMatchClassPositional(
@@ -453,9 +460,8 @@ impl<'a> BindingsBuilder<'a> {
                                 pattern.range(),
                             ),
                         );
-                        // TODO: narrow attributes in positional patterns
                         narrow_ops.and_all(self.bind_pattern(
-                            MatchSubject::None,
+                            subject_for_attr,
                             pattern.clone(),
                             attr_key,
                         ))
@@ -487,11 +493,18 @@ impl<'a> BindingsBuilder<'a> {
                         narrow_ops.and_all(self.bind_pattern(subject_for_attr, pattern, attr_key))
                     },
                 );
-                // When all sub-patterns are irrefutable, strip Placeholders that `and_all`
-                // added for unmerged names. These Placeholders would incorrectly block
-                // negative narrowing (preventing the class from being narrowed away in
-                // subsequent match cases).
-                if all_args_irrefutable
+                if has_duplicate_keyword_attr {
+                    // The parser already reports the duplicate attribute syntax error. Treat the
+                    // malformed pattern as non-narrowing so we do not stack secondary reachability
+                    // or exhaustiveness warnings on top of the primary diagnostic.
+                    return NarrowOps::new();
+                }
+                // When all sub-patterns are represented, strip Placeholders that
+                // `and_all` added for unmerged names. These Placeholders would
+                // incorrectly block negative narrowing (preventing the class from
+                // being narrowed away in subsequent match cases). Refutable nested
+                // patterns keep their Placeholders to preserve fallthrough reachability.
+                if all_args_represented
                     && let Some(subject) = match_subject.as_single()
                     && let Some((op, _)) = narrow_ops.0.get_mut(subject.name())
                 {

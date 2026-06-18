@@ -520,6 +520,7 @@ impl<'a> ExpressionCollector<'a> {
                                         &errors,
                                         None,
                                     ),
+                                    FacetKind::ClassPositional(_) => current_ty,
                                     FacetKind::Index(idx) => {
                                         let synth = Expr::NumberLiteral(ExprNumberLiteral {
                                             node_index: AtomicNodeIndex::default(),

@@ -259,6 +259,40 @@ def f0(x: A | B):
 );
 
 testcase!(
+    test_nested_class_pattern_exhaustive_no_implicit_return,
+    r#"
+from typing import assert_never
+
+class Ok[T]:
+    __match_args__ = ("value",)
+    value: T
+
+class Err[E]:
+    __match_args__ = ("value",)
+    value: E
+
+class NotFound:
+    pass
+
+def f(r: Ok[int] | Err[NotFound]) -> int:
+    match r:
+        case Ok(x):
+            return x
+        case Err(NotFound()):
+            raise Exception()
+
+def g(r: Ok[int] | Err[NotFound]) -> int:
+    match r:
+        case Ok(x):
+            return x
+        case Err(NotFound()):
+            raise Exception()
+        case _:
+            assert_never(r)
+"#,
+);
+
+testcase!(
     test_match_sequence_pattern_narrows_tuple_out_of_union,
     r#"
 from typing import assert_never
@@ -380,6 +414,20 @@ def f0(x: C):
             pass
         case _:
             assert_type(x, C)
+"#,
+);
+
+testcase!(
+    test_class_match_with_nested_mapping_pattern_not_exhaustive,
+    r#"
+class C:
+    m: dict[str, int]
+    __match_args__ = ("m",)
+
+def f0(x: C) -> int:  # E: missing an explicit `return`
+    match x:
+        case C({"k": v}):
+            return v
 "#,
 );
 
